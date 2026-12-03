@@ -23,6 +23,7 @@ import argparse
 import json
 import re
 import sys
+import time
 import xml.etree.ElementTree as ET
 
 from _common import FetchError, http_json, http_text, log_provenance, read_artifact, validate_output_dir, write_artifact
@@ -30,7 +31,26 @@ import literature_evidence
 
 OPENALEX = "https://api.openalex.org/works"
 EUROPEPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
-ARXIV = "http://export.arxiv.org/api/query"
+ARXIV = "https://export.arxiv.org/api/query"
+
+# arXiv's API terms ask for roughly three seconds between requests, and it
+# answers a burst with 429s that outlast the HTTP retry budget: one query per
+# source in a tight loop loses every arXiv hit after the first.
+PACE = {"arxiv": 3.0}
+_called: dict[str, float] = {}
+
+# Consecutive failures after which a source is dropped for the rest of the run.
+DROP_AFTER = 2
+
+
+def pace(source: str) -> None:
+    gap = PACE.get(source)
+    if not gap:
+        return
+    wait = gap - (time.monotonic() - _called.get(source, 0.0))
+    if wait > 0:
+        time.sleep(wait)
+    _called[source] = time.monotonic()
 
 
 # ---------------------------------------------------------------------------
@@ -102,6 +122,7 @@ def _from_europepmc(record: dict) -> dict:
 
 
 def search_arxiv(query: str, limit: int) -> list[dict]:
+    pace("arxiv")
     params = {"search_query": f"all:{query}", "max_results": str(limit), "sortBy": "relevance"}
     body = http_text(ARXIV, params=params, source="arxiv")
     ns = {"a": "http://www.w3.org/2005/Atom"}
@@ -297,12 +318,18 @@ def run(goal: dict, output_dir: str, per_source: int, keep: int, mailto: str | N
 
     collected: list[dict] = []
     attempts: list[dict] = []
+    failures: dict[str, int] = {}
     for query in queries:
         for name, fn in (
             ("openalex", lambda q: search_openalex(q, per_source, mailto)),
             ("europepmc", lambda q: search_europepmc(q, per_source)),
             ("arxiv", lambda q: search_arxiv(q, per_source)),
         ):
+            # A source that failed twice is throttling us or down. Paying its
+            # retry budget on every remaining query costs minutes of wall clock
+            # and returns nothing, so drop it and keep the sources that answer.
+            if failures.get(name, 0) >= DROP_AFTER:
+                continue
             try:
                 hits = fn(query)
                 records = [
@@ -315,9 +342,15 @@ def run(goal: dict, output_dir: str, per_source: int, keep: int, mailto: str | N
                 log_provenance(output_dir, "step1", "search", result)
             except FetchError as exc:
                 # One source failing must not lose the other two.
+                failures[name] = failures.get(name, 0) + 1
                 attempts.append({"query": query, "source": name, "ok": False, "error": exc.message, "status": exc.status})
                 log_provenance(output_dir, "step1", "search_failed", {"source": name, "query": query, "error": exc.message})
                 print(f"  WARN  {name} failed for {query!r}: {exc.message}", file=sys.stderr)
+                if failures[name] == DROP_AFTER:
+                    remaining = len(queries) - queries.index(query) - 1
+                    attempts.append({"source": name, "ok": False, "dropped_after": DROP_AFTER, "queries_skipped": remaining})
+                    log_provenance(output_dir, "step1", "source_dropped", {"source": name, "failures": DROP_AFTER, "queries_skipped": remaining})
+                    print(f"  WARN  {name} dropped after {DROP_AFTER} failures; {remaining} query(s) will skip it", file=sys.stderr)
 
     if not collected:
         raise RuntimeError(

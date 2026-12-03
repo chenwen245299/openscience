@@ -283,10 +283,16 @@ def final_summary(output_dir: str) -> None:
             carried = payload.get("carried_forward") or 0
             print(f"\n{label}: {len(molecules)} molecules" + (f" ({carried} carried forward from earlier rounds)" if carried else ""))
             for molecule in molecules[:5]:
-                band = molecule["photophysics"]["spectral_band"]["band"]
-                dominant = molecule["photophysics"]["channel_balance"]["dominant"]
+                # A MoleculeSet supplied from outside the run, or skipped past
+                # with --skip, carries no evaluated photophysics or score. The
+                # summary names what it has instead of failing a finished run.
+                photophysics = molecule.get("photophysics") or {}
+                band = (photophysics.get("spectral_band") or {}).get("band") or "-"
+                dominant = (photophysics.get("channel_balance") or {}).get("dominant") or "-"
                 tag = molecule.get("edit") or molecule.get("architecture") or molecule.get("id", "")
-                print(f"  {molecule['score']:.3f}  {band:8s} {dominant:12s} {str(tag)[:18]:18s} {molecule['smiles'][:46]}")
+                score = molecule.get("score")
+                shown = f"{score:.3f}" if isinstance(score, (int, float)) else "    -"
+                print(f"  {shown}  {band:8s} {dominant:12s} {str(tag)[:18]:18s} {molecule.get('smiles', '')[:46]}")
 
     print("\nArtifacts in", output_dir)
     print("Scores are 2D structural proxies until the lab returns measurements; only")

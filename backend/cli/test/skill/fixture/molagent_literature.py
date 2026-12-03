@@ -12,12 +12,16 @@ import step1_literature as step1
 from _common import read_artifact, write_artifact
 
 
+calls: dict[str, int] = {}
+
+
 class Source(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_GET(self):
         route = self.path.split("?")[0]
+        calls[route] = calls.get(route, 0) + 1
         if route == "/missing":
             self.send_error(400, "Source unavailable")
             return
@@ -77,6 +81,31 @@ try:
         partial = step1.run(goal, directory, per_source=10, keep=1, mailto=None, full_texts=0)
         assert len(partial["papers"]) == 1
         assert any(attempt["source"] == "arxiv" and not attempt["ok"] for attempt in partial["attempts"])
+
+        # A source that keeps failing is dropped, and the sources that answer
+        # are still queried for every remaining query.
+        paced, step1.PACE = step1.PACE, {}
+        calls.clear()
+        many = {"question": goal["question"], "keywords": {"queries": ["NIR-II", "AIE", "luminogen"], "concepts": ["NIR-II"]}}
+        dropped = step1.run(many, directory, per_source=10, keep=1, mailto=None, full_texts=0)
+        step1.PACE = paced
+        assert calls["/missing"] == step1.DROP_AFTER, calls
+        assert calls["/openalex"] == 3 and calls["/europepmc"] == 3, calls
+        assert [a["source"] for a in dropped["attempts"] if not a["ok"]] == ["arxiv", "arxiv", "arxiv"]
+        assert [a for a in dropped["attempts"] if a.get("dropped_after")] == [
+            {"source": "arxiv", "ok": False, "dropped_after": 2, "queries_skipped": 1}
+        ]
+        assert len(dropped["papers"]) == 1
+
+        # Paced sources wait between calls; the first call never does.
+        step1.PACE, step1._called = {"probe": 0.2}, {}
+        start = __import__("time").monotonic()
+        step1.pace("probe")
+        step1.pace("probe")
+        step1.pace("unpaced")
+        waited = __import__("time").monotonic() - start
+        step1.PACE = paced
+        assert 0.2 <= waited < 1.0, waited
 
         concepts = ["AIE", "NIR-II", "PDT", "PTT", "Type I", "hypoxia"]
         paper = {"title": "NIR-II AIE review", "abstract": "PDT and PTT with Type I in hypoxia.", "year": 2025, "citations": 2}
