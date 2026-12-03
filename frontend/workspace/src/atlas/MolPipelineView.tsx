@@ -86,6 +86,12 @@ export function MolPipelineView(props: {
                   <Show when={stage.status === "skipped_no_rdkit"}>
                     <div class="molpipe__note">Skipped: the molecular design runtime is unavailable.</div>
                   </Show>
+                  <Show when={stage.status === "awaiting_review"}>
+                    <div class="molpipe__note">
+                      Waiting for the retained bodies to be read. The run resumes once a literature review citing those
+                      papers is written back to it; design takeaways reach Steps 2 and 3 only through that review.
+                    </div>
+                  </Show>
                   <Show when={stage.status === "awaiting_results"}>
                     <div class="molpipe__note">
                       Waiting for lab results. Run the experiment plan, fill in its results template, then ask this

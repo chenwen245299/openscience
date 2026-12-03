@@ -57,6 +57,41 @@ describe("molecular stage summaries", () => {
     expect(host.textContent).not.toContain("verbose error")
   })
 
+  test("reports a dropped source as given-up coverage, not as one more failed query", () => {
+    const live = mount("step1", undefined, [
+      { stage: "step1", action: "search", source: "openalex", hits: 4 },
+      { stage: "step1", action: "search_failed", source: "arxiv" },
+      { stage: "step1", action: "search_failed", source: "arxiv" },
+      { stage: "step1", action: "source_dropped", source: "arxiv", failures: 2, queries_skipped: 1 },
+    ])
+    expect(live.textContent).toContain("arXiv0 hits · dropped after 2 failures")
+    const arxiv = live.querySelector<HTMLDetailsElement>('[data-source="arxiv"]')!
+    arxiv.open = true
+    arxiv.dispatchEvent(new Event("toggle"))
+    expect(arxiv.textContent).toContain("Dropped after 2 consecutive failures; 1 later query was not sent")
+
+    const saved = mount("step1", {
+      artifact: "evidence",
+      found: 4,
+      unique: 4,
+      selected: 2,
+      papers: [{ title: "Kept paper" }, { title: "Other kept paper" }],
+      attempts: [
+        { source: "openalex", query: "NIR-II", ok: true, hits: 4 },
+        { source: "arxiv", query: "NIR-II", ok: false, error: "429" },
+        { source: "arxiv", query: "AIE", ok: false, error: "429" },
+        { source: "arxiv", ok: false, dropped_after: 2, queries_skipped: 2 },
+      ],
+    })
+    expect(saved.textContent).toContain("arXiv0 hits · dropped after 2 failures")
+    const record = saved.querySelector<HTMLDetailsElement>('[data-source="arxiv"]')!
+    record.open = true
+    record.dispatchEvent(new Event("toggle"))
+    expect(record.textContent).toContain("2 later queries were not sent")
+    expect(saved.textContent).toContain("OpenAlex4 hits")
+    expect(saved.textContent).not.toContain("OpenAlex4 hits ·")
+  })
+
   test("separates excluded results from all retained papers and reasons in expandable Output", () => {
     const host = mount(
       "step1",
@@ -1164,5 +1199,43 @@ describe("molecular design loop summaries", () => {
     expect(host.querySelector('[data-stage="step6"] .molpipe__stage-status')?.textContent).toBe("Awaiting lab")
     expect(host.querySelector('[data-stage="step6"]')?.textContent).toContain("Waiting for lab results")
     expect(host.querySelector(".molpipe__foot")?.textContent).toContain("Rankings are structural estimates")
+  })
+
+  test("says what a run parked for literature review is waiting on", () => {
+    const run: Progress = {
+      question: "Design a molecule",
+      mode: "full",
+      output_dir: "/run",
+      outcome: "awaiting_review",
+      updated: "1",
+      stages: [
+        { key: "goal", title: "Goal", status: "ok", seconds: 1, started: "1", produces: "goal_spec.json" },
+        {
+          key: "step1",
+          title: "Step 1",
+          status: "awaiting_review",
+          seconds: 2,
+          started: "2",
+          produces: "evidence_pack.json",
+        },
+        {
+          key: "step2",
+          title: "Step 2",
+          status: "pending",
+          seconds: 0,
+          started: null,
+          produces: "molecule_set_retrieved.json",
+        },
+      ],
+    }
+    const host = document.createElement("div")
+    document.body.append(host)
+    cleanups.push(web.render(() => view.MolPipelineView({ run, trace: [], artifacts: {} }) as JSX.Element, host))
+    expect(host.querySelector(".molpipe__meta")?.textContent).toContain("Reviewing literature")
+    expect(host.querySelector('[data-stage="step1"] .molpipe__stage-status')?.textContent).toBe("Reviewing body")
+    const step1 = host.querySelector('[data-stage="step1"]')!
+    expect(step1.textContent).toContain("Waiting for the retained bodies to be read")
+    expect(step1.textContent).toContain("only through that review")
+    expect(host.querySelector('[data-stage="step2"]')?.textContent).not.toContain("Waiting for the retained bodies")
   })
 })

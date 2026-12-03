@@ -41,6 +41,8 @@ export type Provenance = {
   candidates?: number
   kept?: number
   error?: string
+  failures?: number
+  queries_skipped?: number
 }
 
 type Attempt = {
@@ -51,6 +53,8 @@ type Attempt = {
   molecules?: number
   error?: string
   records?: SearchHit[]
+  dropped_after?: number
+  queries_skipped?: number
 }
 
 export type SearchHit = {
@@ -365,6 +369,8 @@ export function summarizeSources(trace: Provenance[], attempts?: Attempt[]) {
       hits: entry.hits,
       query: entry.query,
       records: entry.records,
+      dropped_after: entry.action === "source_dropped" ? (entry.failures ?? 0) : undefined,
+      queries_skipped: entry.queries_skipped,
     }))
   const sources = new Map<
     string,
@@ -373,12 +379,21 @@ export function summarizeSources(trace: Provenance[], attempts?: Attempt[]) {
       hits: number
       successful: number
       failed: number
+      dropped?: { after: number; skipped: number }
       queries: { query?: string; hits: number; records: SearchHit[] }[]
     }
   >()
   for (const entry of entries) {
     const name = entry.source ?? "pubchem"
     const source = sources.get(name) ?? { name, hits: 0, successful: 0, failed: 0, queries: [] }
+    // Retrieval drops a source that keeps failing and stops querying it. That
+    // record reports the coverage the run gave up, not one more failed query:
+    // counting it as an attempt would overstate what was actually asked.
+    if (entry.dropped_after !== undefined) {
+      source.dropped = { after: entry.dropped_after, skipped: entry.queries_skipped ?? 0 }
+      sources.set(name, source)
+      continue
+    }
     const hits = entry.hits ?? ("molecules" in entry ? (entry.molecules ?? 0) : 0)
     source.hits += hits
     if (entry.ok) source.queries.push({ query: entry.query, hits, records: entry.records ?? [] })

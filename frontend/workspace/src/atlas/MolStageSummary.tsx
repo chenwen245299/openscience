@@ -98,7 +98,11 @@ function SourceRow(props: { name: string; source: SourceSummary }) {
           <Brand name={props.name} />
           <span class="molpipe__source-count">
             {props.source.hits} hits
-            {props.source.failed ? ` · ${props.source.successful ? "partly unavailable" : "unavailable"}` : ""}
+            {props.source.dropped
+              ? ` · dropped after ${props.source.dropped.after} failures`
+              : props.source.failed
+                ? ` · ${props.source.successful ? "partly unavailable" : "unavailable"}`
+                : ""}
             <span class="molpipe__source-chevron" aria-hidden="true">
               ›
             </span>
@@ -129,6 +133,17 @@ function SourceRow(props: { name: string; source: SourceSummary }) {
                   </div>
                 )}
               </For>
+            </Show>
+            <Show when={props.source.dropped}>
+              {(dropped) => (
+                <p class="molpipe__muted">
+                  Dropped after {dropped().after} consecutive failures
+                  {dropped().skipped
+                    ? `; ${dropped().skipped} later ${dropped().skipped === 1 ? "query was" : "queries were"} not sent to this source`
+                    : ""}
+                  .
+                </p>
+              )}
             </Show>
             <Show when={props.name === "arxiv"}>
               <p class="molpipe__attribution">
@@ -744,7 +759,7 @@ export function MolStageSummary(props: {
   )
   const sources = createMemo(() =>
     summarizeSources(
-      props.trace.filter((entry) => /^(search|retrieve)(_failed)?$/.test(entry.action)),
+      props.trace.filter((entry) => /^(search|retrieve)(_failed)?$|^source_dropped$/.test(entry.action)),
       evidence()?.attempts ?? molecules()?.attempts,
     ),
   )
